@@ -8,6 +8,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
+- Use Rust SDK 0.2.2 and test the CLI against the REST 0.4.0 release image.
 - Refresh Serde, serde_json, Tokio, Gungraun, rstest and the lockfile. Pin
   the Rust 1.100.1 Alpine 3.25 builder, Rust toolchain and release actions.
 

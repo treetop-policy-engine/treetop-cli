@@ -123,7 +123,7 @@ jobs:
           args: "--locked --release"
 
   server-current:
-    name: Current REST 0.3.0 release
+    name: Current REST 0.4.0 release
     if: "!startsWith(github.ref, 'refs/tags/')"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -136,7 +136,7 @@ jobs:
 
       - name: Exercise commands against treetop-rest
         env:
-          SERVER_IMAGE: ghcr.io/treetop-policy-engine/treetop-rest@sha256:69d8cde73510f0219a0359f5baa5cf049f98b8eab87148540e72ac385725c772
+          SERVER_IMAGE: ghcr.io/treetop-policy-engine/treetop-rest@sha256:108f8628ea56de9f37ccc740251af358fcc4b4d32f55898630d83380fdff8f17
         run: |
           set -euo pipefail
 
