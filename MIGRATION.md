@@ -1,5 +1,11 @@
 # Migration guide
 
+## CLI 0.3.1 with REST 0.4.0
+
+Install the native 0.3.1 archive for your platform or build with Rust 1.95.0
+or newer and Rust SDK 0.2.2. Configuration and commands are unchanged.
+Rebuild and re-sign policy archives with Bundle CLI 0.5.0 before upgrading REST.
+
 ## CLI 0.3.0 with REST 0.3.0
 
 The CLI uses Rust SDK 0.2.1 with REST 0.3.0. Before updating the server,
