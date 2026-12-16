@@ -1,5 +1,13 @@
 # Migration guide
 
+## CLI 0.3.2 credential protection
+
+Upgrade the CLI and rotate upload tokens used by earlier versions. Earlier correlation
+headers could include command arguments. Review access to retained request logs and
+remove sensitive entries from the history file shown by `show` with the REPL closed.
+Existing history files are not automatically rewritten. Treat correlation IDs as opaque
+UUIDs and remove any log processing that parses commands from them.
+
 ## CLI 0.3.1 with REST 0.4.0
 
 Install the native 0.3.1 archive for your platform or build with Rust 1.95.0

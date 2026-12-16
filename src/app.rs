@@ -248,31 +248,6 @@ fn parse_kv(value: &str) -> Result<(String, InputAttrValue), String> {
     Ok((key.to_string(), value.parse()?))
 }
 
-fn sanitize_command(command: &str) -> String {
-    command
-        .chars()
-        .filter_map(|character| {
-            if !character.is_ascii() {
-                None
-            } else if character.is_whitespace() {
-                Some('_')
-            } else {
-                Some(character)
-            }
-        })
-        .collect()
-}
-
-fn make_correlation_id(command: &str) -> String {
-    let sanitized = sanitize_command(command);
-    let uuid = Uuid::new_v4();
-    if sanitized.is_empty() {
-        uuid.to_string()
-    } else {
-        format!("{uuid}-{sanitized}")
-    }
-}
-
 fn json_value_to_attr_value(value: serde_json::Value) -> Result<AttrValue> {
     if let Ok(attribute) = serde_json::from_value::<AttrValue>(value.clone()) {
         return Ok(attribute);
@@ -348,8 +323,8 @@ where
     }
     .unwrap_or_default();
 
-    let cli_command = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
-    let correlation_id = make_correlation_id(&cli_command);
+    // Correlation headers may be logged. Never include command arguments.
+    let correlation_id = Uuid::new_v4().to_string();
     let client = Client::builder(&server.url)
         .correlation_id(correlation_id.clone())
         .build()?;
@@ -380,7 +355,7 @@ where
                         match Cli::try_parse_from(arguments) {
                             Ok(parsed) => {
                                 let mut guard = context.lock().await;
-                                guard.set_correlation_id(make_correlation_id(&input))?;
+                                guard.set_correlation_id(Uuid::new_v4().to_string())?;
                                 execute_command(parsed.command, &mut guard).await
                             }
                             Err(parse_error) => {

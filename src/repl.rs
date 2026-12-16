@@ -42,6 +42,14 @@ impl Completer for CLIHelper {
     }
 }
 
+// Apply the same whitespace rules as the REPL parser, including on
+// malformed commands that never reach the upload handler.
+fn keep_in_history(line: &str) -> bool {
+    !line
+        .split_whitespace()
+        .any(|arg| arg == "upload" || arg == "--token" || arg.starts_with("--token="))
+}
+
 pub async fn run_repl<F, Fut, H>(
     connection_label: &str,
     mut handle_line: F,
@@ -68,7 +76,9 @@ where
     loop {
         match rl.readline(&format!("treetop@{connection_label}> ")) {
             Ok(input) => {
-                rl.add_history_entry(input.as_str())?;
+                if keep_in_history(&input) {
+                    rl.add_history_entry(input.as_str())?;
+                }
                 let parts: Vec<&str> = input.split_whitespace().collect();
                 match parts.first().copied() {
                     Some("exit") | Some("quit") => break,
@@ -98,4 +108,23 @@ where
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::keep_in_history;
+
+    #[test]
+    fn history_omits_uploads_and_token_arguments_before_parsing() {
+        for line in [
+            "upload --file policy --token sample",
+            "--debug  upload --token=sample",
+            "upload --file policy",
+            "typo\t--token sample",
+            "typo --token=sample",
+        ] {
+            assert!(!keep_in_history(line));
+        }
+        assert!(keep_in_history("check --action read"));
+    }
 }

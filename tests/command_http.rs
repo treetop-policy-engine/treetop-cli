@@ -168,6 +168,10 @@ async fn upload_debug_errors_redact_tokens() {
     assert!(!stdout.contains(token));
     assert!(!stderr.contains(token));
     assert!(stderr.contains("[REDACTED]"));
+    let requests = server.received_requests().await.unwrap();
+    let correlation = requests[0].headers["x-correlation-id"].to_str().unwrap();
+    assert!(uuid::Uuid::parse_str(correlation).is_ok());
+    assert!(!correlation.contains(token));
 }
 
 #[tokio::test]
