@@ -16,7 +16,7 @@ git ls-files -z '*.md' | xargs -0 npx --yes markdownlint-cli2@0.24.2 --config .m
 When updating benchmark tooling, run the actual measurements as well:
 
 ```bash
-cargo install gungraun-runner --version 0.20.0 --locked
+cargo install gungraun-runner --version 0.20.1 --locked
 cargo bench --locked
 ```
 

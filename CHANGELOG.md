@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- Refresh Serde, serde_json, Tokio, Gungraun, rstest and the lockfile. Pin
+  the Rust 1.100.1 Alpine 3.25 builder, Rust toolchain and release actions.
+
 ## [0.3.0] - 2026-11-25
 
 ### Breaking changes
