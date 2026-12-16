@@ -116,6 +116,9 @@ treetop-cli repl
 The REPL preserves the last principal, action, resource type, resource ID, and attributes used by
 `check`. It retains the platform-standard config and history locations used by the bundled CLI.
 Use `show` to inspect active settings and paths, and `history` to list command history.
+Uploads and token arguments are excluded from new REPL history. Shell history and process
+arguments remain visible outside the CLI. Correlation IDs contain only a random UUID.
+See [migration steps](MIGRATION.md) for cleaning up earlier credentials.
 
 ## Current contract
 

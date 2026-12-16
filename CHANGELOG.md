@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-16
+
+### Security
+
+- Use a random UUID alone for correlation IDs. Stop saving upload commands and
+  token arguments in REPL history. Rotate previously used upload tokens and
+  review stored history and correlation logs. Treat correlation IDs as opaque.
+  No command syntax changes.
+
 ## [0.3.1] - 2026-12-16
 
 ### Changed
