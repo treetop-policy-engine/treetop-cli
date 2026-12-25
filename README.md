@@ -96,6 +96,9 @@ treetop-cli upload \
   --token "$TREETOP_UPLOAD_TOKEN"
 ```
 
+Pass the exact server-issued token as nonempty printable ASCII without outer whitespace.
+The CLI rejects padding, tabs and non-ASCII input before reading the upload file.
+
 Tokens are never written to JSON or debug output, and reflected tokens are redacted from client
 errors. HTTPS is required for non-loopback uploads. For an explicitly accepted development server,
 add `--danger-allow-insecure-uploads` (or set

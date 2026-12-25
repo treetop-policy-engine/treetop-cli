@@ -1,5 +1,12 @@
 # Migration guide
 
+## Unreleased upload validation
+
+Supply the exact server-issued token to `--token`. Remove surrounding
+whitespace or file terminators from configuration before invoking the CLI.
+Only nonempty printable ASCII is accepted. Internal spaces are allowed.
+Malformed credentials fail locally before reading the upload file.
+
 ## CLI 0.3.2 credential protection
 
 Upgrade the CLI and rotate upload tokens used by earlier versions. Earlier correlation

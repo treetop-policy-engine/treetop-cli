@@ -232,3 +232,26 @@ async fn server_url_precedence_is_cli_then_env_then_config() {
         .success()
         .stdout(predicates::str::contains("cli-source"));
 }
+
+#[tokio::test]
+async fn malformed_upload_tokens_fail_before_transport_without_echoing_input() {
+    let server = MockServer::start().await;
+    let directory = tempdir().unwrap();
+    let policy = directory.path().join("policy.cedar");
+    fs::write(&policy, "permit(principal, action, resource);").unwrap();
+
+    for token in [" sample", "sample ", "a\tsample", "sampleé", ""] {
+        let output = command()
+            .args(["--server-url", &server.uri(), "--debug", "upload", "--file"])
+            .arg(&policy)
+            .args(["--token", token])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("sample"));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains("sample"));
+        assert!(stderr.contains("upload token"));
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
