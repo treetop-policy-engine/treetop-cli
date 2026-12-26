@@ -49,7 +49,7 @@ impl ExecContext {
     }
 }
 
-#[derive(Parser, Debug)]
+#[derive(Parser)]
 #[command(
     name = "treetop-cli",
     about = "CLI and interactive REPL for the Treetop API",
@@ -86,7 +86,7 @@ struct Cli {
     command: Commands,
 }
 
-#[derive(Subcommand, Debug)]
+#[derive(Subcommand)]
 enum Commands {
     /// Launch the interactive REPL.
     Repl,
@@ -630,13 +630,21 @@ async fn handle_upload(
     token: String,
     danger_allow_insecure_uploads: bool,
 ) -> Result<()> {
-    let content = fs::read_to_string(&file)
-        .with_context(|| format!("failed to read upload file `{}`", file.display()))?;
+    // SDK 0.2.2 accepts padded header values. Reject them before HTTP
+    // normalization can make a reflected credential differ from the redaction key.
+    anyhow::ensure!(
+        !token.is_empty()
+            && token.trim() == token
+            && token.bytes().all(|byte| (b' '..=b'~').contains(&byte)),
+        "upload token must be nonempty printable ASCII without surrounding whitespace"
+    );
     let upload_client = Client::builder(&context.server_url)
         .correlation_id(context.correlation_id.clone())
         .upload_token(UploadToken::new(token)?)
         .danger_allow_insecure_uploads(danger_allow_insecure_uploads)
         .build()?;
+    let content = fs::read_to_string(&file)
+        .with_context(|| format!("failed to read upload file `{}`", file.display()))?;
     let response: PoliciesMetadata = if schema {
         if raw {
             checked_result(context, upload_client.upload_schema_raw(&content).await)?

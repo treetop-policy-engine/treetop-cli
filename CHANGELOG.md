@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Security
+
+- **Breaking change.** Reject empty, padded or non-printable upload credentials
+  and non-ASCII input. Use the server-issued token exactly. Remove surrounding
+  whitespace when reading configuration so the transmitted value matches the
+  value used for error redaction.
+
 ## [0.3.2] - 2026-12-16
 
 ### Security
