@@ -81,8 +81,8 @@ The `--context-file` option accepts a JSON object. Strings, booleans, signed int
 can be written directly. Object values must use typed Cedar JSON such as
 `{"type":"Ip","value":"192.0.2.10"}`.
 
-Matrix expansion with pipes and bracketed group alternatives is documented in
-[docs/matrix.md](docs/matrix.md).
+Quote matrix alternatives in the shell and split batches above 1,024 requests.
+See [matrix expansion](docs/matrix.md) for group syntax and escaping.
 
 ### Policy and schema uploads
 

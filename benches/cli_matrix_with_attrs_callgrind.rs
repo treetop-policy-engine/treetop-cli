@@ -7,7 +7,7 @@ fn matrix_with_attrs() {
         ("env".to_string(), "prod|stage".to_string()),
         ("region".to_string(), "us-east-1|eu-west-1".to_string()),
     ];
-    let _ = expand_matrix("alice|bob", "Read|Write", "Document", "doc[1|2]", attrs);
+    let _ = expand_matrix("alice|bob", "Read|Write", "Document", "doc[1|2]", attrs).unwrap();
 }
 
 library_benchmark_group!(name = cli_matrix_with_attrs; benchmarks = matrix_with_attrs);

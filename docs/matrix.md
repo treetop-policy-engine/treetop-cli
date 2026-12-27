@@ -1,166 +1,91 @@
-# Matrix Query Expansion
+# Matrix query expansion
 
-The CLI supports **matrix expansion** for efficiently testing multiple authorization scenarios in a single command.
+The `check` command can evaluate a Cartesian product in a single authorization
+batch. A batch can contain up to 1,024 requests, the SDK default. Split larger
+matrices into multiple commands. A server can enforce a lower limit.
 
-## Syntax
+## Pipe alternatives
 
-Matrix queries use special syntax to generate multiple permission check variations:
-
-### Pipe Operator `|` - Simple Alternatives
-
-Use pipes to specify alternative values for any field:
-
-```bash
-treetop-cli check --principal alice|bob --action view|edit --resource-type Photo --resource-id photo1.jpg --detailed
-```
-
-This generates 4 separate queries:
-
-1. alice → view → photo1.jpg
-2. alice → edit → photo1.jpg
-3. bob → view → photo1.jpg
-4. bob → edit → photo1.jpg
-
-All results are shown in a table with descriptive Query IDs:
-
-```bash
-┌─────┬──────────────────┬────────────┬──────────┬──────────────┐
-│ #   │ QID              │ Status     │ Decision │ Policy ID    │
-├─────┼──────────────────┼────────────┼──────────┼──────────────┤
-│ 1   │ alice|view#0     │ ✓ Allowed  │ Allow    │ permit_1     │
-│ 2   │ alice|edit#1     │ ✓ Allowed  │ Deny     │ forbid_1     │
-│ 3   │ bob|view#2       │ ✗ Denied   │ Deny     │ (no match)   │
-│ 4   │ bob|edit#3       │ ✗ Denied   │ Deny     │ (no match)   │
-└─────┴──────────────────┴────────────┴──────────┴──────────────┘
-```
-
-### Bracket Notation `[]` - Cedar Entity Groups
-
-Use square brackets to specify Cedar entity group membership:
+Quote matrix values in a shell so it passes pipes and brackets to the CLI.
+In the interactive REPL, enter the alternatives directly without shell quotes.
 
 ```bash
 treetop-cli check \
-  --principal "DNS::User::alice[admins|webmasters]" \
+  --principal 'alice|bob' \
+  --action 'view|edit' \
+  --resource-type Photo \
+  --resource-id photo1.jpg \
+  --detailed
+```
+
+The CLI sends these four requests, in order.
+
+| Query ID | Principal | Action |
+| --- | --- | --- |
+| `alice\|view` | alice | view |
+| `bob\|view` | bob | view |
+| `alice\|edit` | alice | edit |
+| `bob\|edit` | bob | edit |
+
+The order from slowest to fastest changing field is action, principal, resource
+type, resource ID, then resource attributes. The first attribute changes fastest.
+
+## Group alternatives
+
+A principal may have one trailing group list. Separate simultaneous groups
+with commas and alternative lists with pipes.
+
+```bash
+treetop-cli check \
+  --principal 'DNS::User::alice[admins|webmasters,users]' \
   --action create_host \
   --resource-type Host \
   --resource-id myserver.example.com
 ```
 
-This generates 2 queries:
+This evaluates `DNS::User::alice[admins]` and
+`DNS::User::alice[webmasters,users]`. Omit brackets for a principal without
+groups. Empty groups, nested brackets and unmatched delimiters are errors.
+In other values, bracket expansion keeps the brackets. For example,
+`doc[1|2]` produces `doc[1]` and `doc[2]`.
 
-1. DNS::User::alice[admins]
-2. DNS::User::alice[webmasters]
+## Attributes and escaping
 
-Brackets preserve Cedar syntax and can include commas for compound groups:
-
-```bash
---principal "alice[admins|webmasters,users]"
-```
-
-Generates:
-
-1. `alice[admins]`
-2. `alice[webmasters,users]`
-
-## Large Matrices
-
-The CLI automatically displays expansion preview for matrices with multiple permutations:
+Declare each resource attribute key once. This example generates six
+requests, one per principal and department combination.
 
 ```bash
 treetop-cli check \
-  --principal alice|bob|charlie \
-  --action view|edit|delete|create_host \
-  --resource-type Photo \
-  --resource-id photo1.jpg|photo2.jpg
-```
-
-Output:
-
-```bash
-Matrix: Generating 24 permutations: 3 principals × 4 actions × 2 resource-ids
-```
-
-This creates 3 × 4 × 2 = 24 separate authorization queries (2 resources fixed per line).
-
-## Query ID Format
-
-Each generated query gets a descriptive ID showing what permutation is being tested, and only includes varying fields.
-
-## Escaping Special Characters
-
-To include literal pipes or brackets in values, use backslash escaping:
-
-```bash
-# Literal pipe in resource ID
---resource-id "file\|with\|pipes.txt"
-
-# Literal bracket in attribute value
---resource-attribute metadata="value[with]brackets"
-```
-
-## Attributes with Multiple Values
-
-Attributes also support alternatives:
-
-```bash
-treetop-cli check \
-  --principal alice|bob \
+  --principal 'alice|bob' \
   --action view \
   --resource-type Document \
-  --resource-id doc1 \
-  --resource-attribute department="sales|engineering|finance"
+  --resource-id 'file\|with\|pipes.txt' \
+  --resource-attribute 'department=sales|engineering|finance' \
+  --resource-attribute 'metadata=value\[with\|literal\]brackets'
 ```
 
-This generates 2 × 3 = 6 queries (principals × department values).
+Use `\|` for a literal pipe, `\[` and `\]` for literal brackets, and `\\`
+for a literal backslash. Principal brackets remain reserved for group lists.
+A dangling backslash or an empty alternative is an error.
 
-## Output Format
+## Output and correlation IDs
 
-By default, matrices automatically enable table display for readability. To force JSON output:
+For multiple requests the CLI prints a preview, executes the batch immediately
+and shows a table. Use `--json` to print the validated response without the
+preview or table. With JSON output, `--timing` writes timing to stderr.
 
 ```bash
-treetop-cli check \
-  --principal alice|bob \
-  --action view|edit \
+treetop-cli --json check \
+  --principal 'alice|bob|charlie' \
+  --action 'view|edit|delete|create_host' \
   --resource-type Photo \
-  --resource-id photo1.jpg \
-  --json  # Forces JSON instead of table
+  --resource-id 'photo1.jpg|photo2.jpg'
 ```
 
-## Examples
+This submits 24 requests. Without `--json` the preview reads
+`Matrix: Generating 24 permutations: 3 principals × 4 actions × 2 resource-ids`.
 
-### Test Permission Across User Groups
-
-```bash
-treetop-cli check \
-  --principal "user::alice[admin|moderator|viewer]" \
-  --action "view" \
-  --resource-type "Document" \
-  --resource-id "sensitive-report.pdf"
-```
-
-### Test All CRUD Operations
-
-```bash
-treetop-cli check \
-  --principal alice \
-  --action "create|read|update|delete" \
-  --resource-type "User" \
-  --resource-id "user@example.com"
-```
-
-### Test Multiple Resources and Principals
-
-```bash
-treetop-cli check \
-  --principal alice|bob|charlie \
-  --action "edit" \
-  --resource-type "Photo" \
-  --resource-id "vacation.jpg|portrait.jpg|sunset.jpg"
-```
-
-## Limitations
-
-- Matrix expansion only works in the `check` command
-- Cartesian product can create very large query sets (use cautiously with large matrices)
-- Preview shows count, but confirmation must be implicit (batch is executed immediately)
-- Entity types must remain consistent (mixing principal types is not supported)
+Treat correlation IDs as opaque. They include only varying fields, preserve
+namespaces and escape literal pipes and backslashes. A single request uses
+`query-0`. Avoid duplicate alternatives, which can produce duplicate IDs
+that the SDK rejects.

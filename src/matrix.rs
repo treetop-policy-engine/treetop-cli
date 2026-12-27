@@ -1,5 +1,11 @@
-/// Matrix expansion module for generating test permutations
+//! Matrix expansion for authorization batches.
 
+use std::{collections::HashSet, str::Chars};
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use treetop_client::RequestLimits;
+
+/// One matrix permutation, in request order.
 #[derive(Debug, Clone)]
 pub struct MatrixQuery {
     pub principal: String,
@@ -10,299 +16,246 @@ pub struct MatrixQuery {
     pub query_id: String,
 }
 
-/// Parses matrix syntax with alternations
-/// Supports:
-/// - `value1|value2|value3` → simple list expansion
-/// - `prefix[alt1|alt2]suffix` → bracket expansion for Cedar entities
-fn parse_alternatives(input: &str) -> Vec<String> {
-    // First, split on pipes that are NOT inside brackets
-    let mut segments = Vec::new();
-    let mut current_segment = String::new();
-    let mut bracket_depth = 0;
-    let mut escape_next = false;
+pub(crate) struct ExpandedMatrix {
+    pub queries: Vec<MatrixQuery>,
+    pub dimensions: [usize; 5],
+}
 
-    for ch in input.chars() {
-        if escape_next {
-            current_segment.push(ch);
-            escape_next = false;
-        } else if ch == '\\' {
-            escape_next = true;
-        } else if ch == '[' {
-            bracket_depth += 1;
-            current_segment.push(ch);
-        } else if ch == ']' {
-            bracket_depth -= 1;
-            current_segment.push(ch);
-        } else if ch == '|' && bracket_depth == 0 {
-            // This is a top-level pipe separator
-            if !current_segment.is_empty() {
-                segments.push(std::mem::take(&mut current_segment));
+fn too_large() -> anyhow::Error {
+    anyhow!(
+        "matrix exceeds the {}-request limit. Split it into smaller checks",
+        RequestLimits::default().max_batch_size
+    )
+}
+
+/// Parse a bracket group before multiplying it into the current segment.
+fn expand_group(chars: &mut Chars<'_>, prefixes: &mut Vec<String>, budget: usize) -> Result<()> {
+    let mut options = Vec::new();
+    let mut value = String::new();
+    loop {
+        match chars.next().context("unmatched '[' in matrix")? {
+            '\\' => value.push(chars.next().context("incomplete matrix escape")?),
+            '[' => bail!("nested '[' in matrix"),
+            delimiter @ ('|' | ']') => {
+                ensure!(
+                    !value.trim().is_empty(),
+                    "empty alternative in matrix group"
+                );
+                if options.len() >= budget / prefixes.len() {
+                    return Err(too_large());
+                }
+                options.push(format!("[{}]", value.trim()));
+                if delimiter == ']' {
+                    break;
+                }
+                value.clear();
             }
-        } else {
-            current_segment.push(ch);
+            ch => value.push(ch),
         }
     }
 
-    if !current_segment.is_empty() {
-        segments.push(current_segment);
-    }
-
-    // If no pipes were found, process the whole input for brackets
-    if segments.is_empty() {
-        return expand_brackets(input);
-    }
-
-    // Process each segment for bracket expansion and collect all results
-    let mut all_results = Vec::new();
-    for segment in segments {
-        let expanded = expand_brackets(&segment);
-        all_results.extend(expanded);
-    }
-
-    all_results
-}
-
-/// Expands bracket notation within a single segment
-/// `prefix[opt1|opt2]suffix` → `prefixopt1suffix`, `prefixopt2suffix`
-fn expand_brackets(segment: &str) -> Vec<String> {
-    if !segment.contains('[') {
-        return vec![segment.to_string()];
-    }
-
-    let mut results = vec![String::new()];
-    let mut current_pos = 0;
-    let chars: Vec<char> = segment.chars().collect();
-
-    while current_pos < chars.len() {
-        if chars[current_pos] == '[' {
-            // Find matching ]
-            let mut bracket_depth = 1;
-            let start = current_pos + 1;
-            let mut end = start;
-
-            for (i, ch) in chars.iter().enumerate().skip(start) {
-                if *ch == '[' {
-                    bracket_depth += 1;
-                } else if *ch == ']' {
-                    bracket_depth -= 1;
-                    if bracket_depth == 0 {
-                        end = i;
-                        break;
-                    }
-                }
-            }
-
-            let bracket_content: String = chars[start..end].iter().collect();
-            let alternatives: Vec<String> = bracket_content
-                .split('|')
-                .map(|opt| format!("[{}]", opt.trim()))
-                .collect();
-
-            // Multiply results by alternatives
-            let mut new_results = Vec::new();
-            for result in results {
-                for alt in &alternatives {
-                    new_results.push(result.clone() + alt);
-                }
-            }
-            results = new_results;
-
-            current_pos = end + 1;
-        } else {
-            // Regular character
-            for result in &mut results {
-                result.push(chars[current_pos]);
-            }
-            current_pos += 1;
+    if let [single] = &options[..] {
+        for prefix in prefixes {
+            prefix.push_str(single);
         }
-    }
-
-    results
-}
-
-/// Generates meaningful query IDs showing only differentiating fields
-fn generate_smart_query_ids(queries: &mut [MatrixQuery]) {
-    // Determine which fields vary across queries
-    let has_multiple_principals = queries
-        .first()
-        .map(|first| {
-            queries
-                .iter()
-                .skip(1)
-                .any(|q| q.principal != first.principal)
-        })
-        .unwrap_or(false);
-    let has_multiple_actions = queries
-        .first()
-        .map(|first| queries.iter().skip(1).any(|q| q.action != first.action))
-        .unwrap_or(false);
-    let has_multiple_resource_types = queries
-        .first()
-        .map(|first| {
-            queries
-                .iter()
-                .skip(1)
-                .any(|q| q.resource_type != first.resource_type)
-        })
-        .unwrap_or(false);
-    let has_multiple_resource_ids = queries
-        .first()
-        .map(|first| {
-            queries
-                .iter()
-                .skip(1)
-                .any(|q| q.resource_id != first.resource_id)
-        })
-        .unwrap_or(false);
-
-    // Determine which attribute keys vary across queries
-    let varying_attr_keys: std::collections::HashSet<String> = if queries.is_empty() {
-        std::collections::HashSet::new()
     } else {
-        // Collect all attribute keys
-        let all_keys: std::collections::HashSet<String> = queries
-            .iter()
-            .flat_map(|q| q.attrs.iter().map(|(k, _)| k.clone()))
-            .collect();
+        let mut expanded = Vec::with_capacity(prefixes.len() * options.len());
+        for prefix in prefixes.iter() {
+            for option in &options {
+                expanded.push(format!("{prefix}{option}"));
+            }
+        }
+        *prefixes = expanded;
+    }
+    Ok(())
+}
 
-        // For each key, check if values vary
-        all_keys
-            .into_iter()
-            .filter(|key| {
-                let values: std::collections::HashSet<&str> = queries
-                    .iter()
-                    .filter_map(|q| {
-                        q.attrs
-                            .iter()
-                            .find(|(k, _)| k == key)
-                            .map(|(_, v)| v.as_str())
-                    })
-                    .collect();
-                values.len() > 1
-            })
-            .collect()
-    };
+/// Keep escaped delimiters literal. Only unescaped top-level pipes start
+/// a new segment. Each successful parse has between one and budget values.
+fn parse_alternatives(input: &str, budget: usize) -> Result<Vec<String>> {
+    if !input.contains(['|', '[', ']', '\\']) {
+        return Ok(vec![input.to_owned()]);
+    }
 
-    // Generate IDs based only on varying fields
-    for (index, query) in queries.iter_mut().enumerate() {
-        let mut id_parts = Vec::new();
-
-        if has_multiple_principals {
-            // Extract meaningful parts from principal
-            if let Some(entity_type) = query.principal.split("::").nth(1) {
-                if let Some(entity_id) = query.principal.split("::").last() {
-                    id_parts.push(format!("{}:{}", entity_type, entity_id));
+    let mut values = Vec::new();
+    let mut segment = vec![String::new()];
+    let mut chars = input.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '[' => expand_group(&mut chars, &mut segment, budget - values.len())?,
+            ']' => bail!("unmatched ']' in matrix"),
+            '|' => {
+                ensure!(
+                    !segment[0].is_empty() && !chars.as_str().is_empty(),
+                    "empty alternative in matrix"
+                );
+                values.append(&mut segment);
+                if values.len() >= budget {
+                    return Err(too_large());
                 }
-            } else {
-                // Simple principal without namespace
-                id_parts.push(query.principal.clone());
+                segment.push(String::new());
+            }
+            _ => {
+                let literal = if ch == '\\' {
+                    chars.next().context("incomplete matrix escape")?
+                } else {
+                    ch
+                };
+                for value in &mut segment {
+                    value.push(literal);
+                }
             }
         }
+    }
+    values.extend(segment);
+    Ok(values)
+}
 
-        if has_multiple_actions {
-            // Extract action name (last part after ::)
-            if let Some(action_name) = query.action.split("::").last() {
-                id_parts.push(action_name.to_string());
-            } else {
-                id_parts.push(query.action.clone());
+/// Variation is a property of each input axis. Compute it once before
+/// generating rows instead of searching every row for every attribute.
+struct Axis {
+    values: Vec<String>,
+    varies: bool,
+}
+
+impl Axis {
+    fn parse(input: &str, count: &mut usize) -> Result<Self> {
+        let budget = RequestLimits::default().max_batch_size / *count;
+        let values = parse_alternatives(input, budget)?;
+        // The parser enforced the remaining budget before allocating.
+        *count *= values.len();
+        let varies = values.windows(2).any(|pair| pair[0] != pair[1]);
+        Ok(Self { values, varies })
+    }
+
+    // Consume one digit of the row number, starting with the fastest axis.
+    fn select(&self, row: &mut usize) -> &str {
+        let len = self.values.len();
+        let value = &self.values[*row % len];
+        *row /= len;
+        value
+    }
+
+    fn append_id(&self, id: &mut String, key: Option<&str>, value: &str) {
+        if !self.varies {
+            return;
+        }
+        if !id.is_empty() {
+            id.push('|');
+        }
+        if let Some(key) = key {
+            id.push_str(key);
+            id.push('=');
+        }
+        // Retain namespaces, and distinguish literal pipes from field separators.
+        for ch in value.chars() {
+            if matches!(ch, '|' | '\\') {
+                id.push('\\');
             }
+            id.push(ch);
         }
-
-        if has_multiple_resource_types {
-            id_parts.push(query.resource_type.clone());
-        }
-
-        if has_multiple_resource_ids {
-            id_parts.push(query.resource_id.clone());
-        }
-
-        // Include only attributes that vary
-        for (key, val) in &query.attrs {
-            if varying_attr_keys.contains(key) {
-                id_parts.push(format!("{}={}", key, val));
-            }
-        }
-
-        // If nothing varies (single query), use descriptive format
-        let query_id = if id_parts.is_empty() {
-            format!("query-{}", index)
-        } else {
-            id_parts.join("|")
-        };
-
-        query.query_id = query_id;
     }
 }
 
-/// Generates all query permutations from matrix-expanded input
+/// Expand a check into one batch, bounded by the SDK default batch size.
+///
+/// # Errors
+///
+/// Returns an error for malformed alternatives, duplicate attribute keys,
+/// or a matrix larger than one default authorization batch.
 pub fn expand_matrix(
     principal: &str,
     action: &str,
     resource_type: &str,
     resource_id: &str,
     attrs: Vec<(String, String)>,
-) -> Vec<MatrixQuery> {
-    // Parse each field for alternatives
-    let principals = parse_alternatives(principal);
-    let actions = parse_alternatives(action);
-    let resource_types = parse_alternatives(resource_type);
-    let resource_ids = parse_alternatives(resource_id);
+) -> Result<Vec<MatrixQuery>> {
+    Ok(prepare_matrix(principal, action, resource_type, resource_id, attrs)?.queries)
+}
 
-    // If no attributes, use single empty permutation
-    let attr_permutations: Vec<Vec<(String, String)>> = if attrs.is_empty() {
-        vec![vec![]]
-    } else {
-        // Parse each attribute value for alternatives
-        let mut perms: Vec<Vec<(String, String)>> = vec![vec![]];
-
-        for (key, value) in attrs {
-            let value_alts = parse_alternatives(&value);
-            let mut new_perms = Vec::with_capacity(perms.len() * value_alts.len());
-
-            for value_alt in value_alts {
-                for perm in &perms {
-                    let mut new_perm = perm.clone();
-                    new_perm.push((key.clone(), value_alt.clone()));
-                    new_perms.push(new_perm);
-                }
-            }
-
-            perms = new_perms;
-        }
-        perms
-    };
-
-    // Generate cartesian product
-    let total = actions.len()
-        * principals.len()
-        * resource_types.len()
-        * resource_ids.len()
-        * attr_permutations.len();
-    let mut queries = Vec::with_capacity(total);
-
-    for action in &actions {
-        for principal in &principals {
-            for resource_type in &resource_types {
-                for resource_id in &resource_ids {
-                    for attr_perm in &attr_permutations {
-                        queries.push(MatrixQuery {
-                            principal: principal.clone(),
-                            action: action.clone(),
-                            resource_type: resource_type.clone(),
-                            resource_id: resource_id.clone(),
-                            attrs: attr_perm.clone(),
-                            query_id: String::new(), // Temporary, will be set below
-                        });
-                    }
-                }
+pub(crate) fn prepare_matrix(
+    principal: &str,
+    action: &str,
+    resource_type: &str,
+    resource_id: &str,
+    attrs: Vec<(String, String)>,
+) -> Result<ExpandedMatrix> {
+    // The CLI parses principal group lists after matrix expansion. Never
+    // reinterpret an escaped literal bracket as a membership declaration.
+    if principal.contains('\\') {
+        let mut chars = principal.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                ensure!(
+                    !matches!(chars.next(), Some('[' | ']')),
+                    "principal brackets are reserved for a group list"
+                );
             }
         }
     }
 
-    // Generate smart IDs based on which fields actually vary
-    generate_smart_query_ids(&mut queries);
+    let mut total = 1;
+    let principals = Axis::parse(principal, &mut total)?;
+    let actions = Axis::parse(action, &mut total)?;
+    let types = Axis::parse(resource_type, &mut total)?;
+    let ids = Axis::parse(resource_id, &mut total)?;
+    let base_count = total;
 
-    queries
+    let mut attributes = Vec::with_capacity(attrs.len());
+    let mut keys = HashSet::with_capacity(attrs.len());
+    for (key, value) in &attrs {
+        ensure!(keys.insert(key), "duplicate matrix resource attribute");
+        attributes.push((key.as_str(), Axis::parse(value, &mut total)?));
+    }
+
+    let attr_count = total / base_count;
+    let dimensions = [
+        principals.values.len(),
+        actions.values.len(),
+        types.values.len(),
+        ids.values.len(),
+        attr_count,
+    ];
+    let mut queries = Vec::with_capacity(total);
+    for index in 0..total {
+        // Preserve action-major order. Attributes change fastest, in
+        // declaration order, without cloning intermediate permutations.
+        let mut row = index / attr_count;
+        let resource_id = ids.select(&mut row);
+        let resource_type = types.select(&mut row);
+        let principal = principals.select(&mut row);
+        let action = actions.select(&mut row);
+
+        let mut query_id = String::new();
+        principals.append_id(&mut query_id, None, principal);
+        actions.append_id(&mut query_id, None, action);
+        types.append_id(&mut query_id, None, resource_type);
+        ids.append_id(&mut query_id, None, resource_id);
+
+        let mut attr_row = index % attr_count;
+        let mut attrs = Vec::with_capacity(attributes.len());
+        for &(key, ref axis) in &attributes {
+            let value = axis.select(&mut attr_row);
+            axis.append_id(&mut query_id, Some(key), value);
+            attrs.push((key.to_owned(), value.to_owned()));
+        }
+        if query_id.is_empty() {
+            query_id = format!("query-{index}");
+        }
+
+        queries.push(MatrixQuery {
+            principal: principal.to_owned(),
+            action: action.to_owned(),
+            resource_type: resource_type.to_owned(),
+            resource_id: resource_id.to_owned(),
+            attrs,
+            query_id,
+        });
+    }
+    Ok(ExpandedMatrix {
+        queries,
+        dimensions,
+    })
 }
 
 #[cfg(test)]
@@ -311,31 +264,105 @@ mod tests {
 
     #[test]
     fn test_simple_alternatives() {
-        let alts = parse_alternatives("alice|bob");
+        let alts = parse_alternatives("alice|bob", 1024).unwrap();
         assert_eq!(alts, vec!["alice", "bob"]);
     }
 
     #[test]
     fn test_bracket_expansion() {
-        let alts = parse_alternatives("alice[admins|webmasters]");
+        let alts = parse_alternatives("alice[admins|webmasters]", 1024).unwrap();
         assert_eq!(alts, vec!["alice[admins]", "alice[webmasters]"]);
     }
 
     #[test]
     fn test_bracket_with_commas() {
-        let alts = parse_alternatives("alice[admins|webmasters,users]");
+        let alts = parse_alternatives("alice[admins|webmasters,users]", 1024).unwrap();
         assert_eq!(alts, vec!["alice[admins]", "alice[webmasters,users]"]);
     }
 
     #[test]
     fn test_no_expansion() {
-        let alts = parse_alternatives("alice");
+        let alts = parse_alternatives("alice", 1024).unwrap();
         assert_eq!(alts, vec!["alice"]);
     }
 
     #[test]
+    fn matrix_limit_applies_before_materializing_products() {
+        let limit = RequestLimits::default().max_batch_size;
+        let ids = (0..limit)
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join("|");
+        let full = prepare_matrix("alice", "read", "Doc", &ids, vec![]).unwrap();
+        assert_eq!(full.queries.len(), limit);
+        assert_eq!(full.dimensions, [1, 1, 1, limit, 1]);
+
+        let attrs = (0..65)
+            .map(|i| (format!("key{i}"), "a|b".to_owned()))
+            .collect();
+        for result in [
+            expand_matrix("alice", "read", "Doc", &format!("{ids}|extra"), vec![]),
+            expand_matrix("alice|bob", "read", "Doc", &ids, vec![]),
+            expand_matrix("alice", "read", "Doc", &"[a|b]".repeat(65), vec![]),
+            expand_matrix("alice", "read", "Doc", "one", attrs),
+        ] {
+            assert!(result.unwrap_err().to_string().contains("Split"));
+        }
+    }
+
+    #[test]
+    fn malformed_alternatives_are_not_silently_reinterpreted() {
+        for input in [
+            "|one", "one|", "one||two", "one[]", "[[a]]", "[a|]", "a[", "a]", "a\\",
+        ] {
+            assert!(parse_alternatives(input, 1024).is_err(), "{input}");
+        }
+        let attrs = vec![("x".into(), "1".into()), ("x".into(), "2".into())];
+        assert!(expand_matrix("a", "b", "c", "d", attrs).is_err());
+    }
+
+    #[test]
+    fn escaped_delimiters_stay_literal_and_do_not_inflate_the_preview() {
+        let matrix = prepare_matrix(
+            r"alice[dev\|ops|admins]",
+            "read",
+            "Doc",
+            r"é\[x\|y\]\\z",
+            vec![],
+        )
+        .unwrap();
+        assert_eq!(matrix.dimensions, [2, 1, 1, 1, 1]);
+        assert_eq!(matrix.queries[0].principal, "alice[dev|ops]");
+        assert_eq!(matrix.queries[0].resource_id, r"é[x|y]\z");
+        assert_eq!(matrix.queries[0].query_id, r"alice[dev\|ops]");
+    }
+
+    #[test]
+    fn preserve_namespaces_and_first_attribute_fastest_order() {
+        let matrix = prepare_matrix(
+            "A::User::alice|B::User::alice",
+            "X::Action::read|Y::Action::read",
+            "Doc",
+            "1",
+            vec![("one".into(), "a|b".into()), ("two".into(), "c|d".into())],
+        )
+        .unwrap();
+        assert_eq!(matrix.dimensions, [2, 2, 1, 1, 4]);
+        let ids: HashSet<_> = matrix.queries.iter().map(|row| &row.query_id).collect();
+        assert_eq!(ids.len(), 16);
+        assert_eq!(
+            matrix.queries[1].query_id,
+            "A::User::alice|X::Action::read|one=b|two=c"
+        );
+        assert_eq!(
+            matrix.queries[2].query_id,
+            "A::User::alice|X::Action::read|one=a|two=d"
+        );
+    }
+
+    #[test]
     fn test_multiple_principals() {
-        let queries = expand_matrix("alice|bob", "Read", "Document", "doc1", vec![]);
+        let queries = expand_matrix("alice|bob", "Read", "Document", "doc1", vec![]).unwrap();
         assert_eq!(queries.len(), 2);
         assert_eq!(queries[0].principal, "alice");
         assert_eq!(queries[1].principal, "bob");
@@ -343,7 +370,7 @@ mod tests {
 
     #[test]
     fn test_cartesian_product() {
-        let queries = expand_matrix("alice|bob", "Read|Write", "Document", "doc1", vec![]);
+        let queries = expand_matrix("alice|bob", "Read|Write", "Document", "doc1", vec![]).unwrap();
         assert_eq!(queries.len(), 4); // 2 principals × 2 actions
         assert_eq!(queries[0].principal, "alice");
         assert_eq!(queries[0].action, "Read");

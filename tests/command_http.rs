@@ -132,6 +132,106 @@ async fn authorization_uses_validated_batch_response() {
 }
 
 #[tokio::test]
+async fn matrix_json_is_one_validated_response() {
+    let server = MockServer::start().await;
+    let version = version_response()["policies"].clone();
+    let results = ["alice", "bob"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, id)| {
+            json!({
+                "index": index, "id": id, "status": "success",
+                "result": {"decision": "Allow", "version": version, "policy_id": "allow-view"}
+            })
+        })
+        .collect::<Vec<_>>();
+    Mock::given(method("POST"))
+        .and(path("/api/v1/authorize"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "results": results, "version": version, "successful": 2, "failed": 0
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let output = command()
+        .args([
+            "--server-url",
+            &server.uri(),
+            "--json",
+            "--timing",
+            "check",
+            "--principal",
+            "alice|bob",
+            "--action",
+            "view",
+            "--resource-type",
+            "Document",
+            "--resource-id",
+            r"report\|2026",
+        ])
+        .assert()
+        .success()
+        .stderr(predicates::str::contains("Time:"));
+    let parsed: serde_json::Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    assert_eq!(parsed["results"], json!(results));
+}
+
+#[tokio::test]
+async fn matrix_rejects_invalid_inputs_before_contacting_server() {
+    let server = MockServer::start().await;
+    for (principal, message) in [
+        ("alice[admins", "unmatched"),
+        ("alice[admins,]", "empty group"),
+        ("alice[admins][users]", "group list"),
+        (r"alice\[admins\]", "reserved"),
+        ("alice||bob", "empty alternative"),
+    ] {
+        command()
+            .args([
+                "--server-url",
+                &server.uri(),
+                "check",
+                "--principal",
+                principal,
+                "--action",
+                "view",
+                "--resource-type",
+                "Document",
+                "--resource-id",
+                "report",
+            ])
+            .assert()
+            .failure()
+            .stderr(predicates::str::contains(message));
+    }
+    let mut oversized = command();
+    oversized.args([
+        "--server-url",
+        &server.uri(),
+        "check",
+        "--principal",
+        "alice",
+        "--action",
+        "view",
+        "--resource-type",
+        "Document",
+        "--resource-id",
+        "report",
+    ]);
+    for i in 0..65 {
+        oversized
+            .arg("--resource-attribute")
+            .arg(format!("key{i}=a|b"));
+    }
+    oversized
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("Split"));
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn upload_debug_errors_redact_tokens() {
     let server = MockServer::start().await;
     let token = "never-print-this-upload-token";

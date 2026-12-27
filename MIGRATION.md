@@ -1,5 +1,24 @@
 # Migration guide
 
+## Unreleased matrix validation
+
+Split matrices into checks of at most 1,024 requests. This local limit uses
+the SDK default even if a server permits larger batches. Check the server's
+reported limit if a smaller batch is rejected.
+
+Quote shell values such as `'alice|bob'`. Remove empty alternatives, nested
+brackets and dangling escapes. Use one trailing group list per principal
+and omit it for users without groups. Brackets are reserved in principals
+and cannot be escaped. Combine repeated resource keys into one
+argument such as `--resource-attribute 'level=low|high'`. See
+[the matrix guide](docs/matrix.md) for literal delimiters.
+
+Read `check --json` directly without removing a preview line. Collect
+`--timing` from stderr in JSON mode. Match the exact
+returned correlation ID instead of reconstructing it from shortened names.
+IDs retain namespaces and escape literal pipes and backslashes. Rust code
+calling the CLI library's `expand_matrix` must now handle its `Result`.
+
 ## Unreleased upload validation
 
 Supply the exact server-issued token to `--token`. Remove surrounding

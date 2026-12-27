@@ -5,7 +5,8 @@ mod matrix_expansion_tests {
 
     #[test]
     fn test_matrix_expansion_basic() {
-        let queries = expand_matrix("alice|bob", "view|edit", "Photo", "photo1.jpg", vec![]);
+        let queries =
+            expand_matrix("alice|bob", "view|edit", "Photo", "photo1.jpg", vec![]).unwrap();
 
         assert_eq!(queries.len(), 4, "Expected 2×2=4 queries");
 
@@ -40,7 +41,8 @@ mod matrix_expansion_tests {
             "Document",
             "doc1.pdf",
             vec![],
-        );
+        )
+        .unwrap();
 
         assert_eq!(queries.len(), 2, "Expected 2 bracket variations");
 
@@ -58,7 +60,8 @@ mod matrix_expansion_tests {
             "Photo",
             "photo1.jpg|photo2.jpg",
             vec![],
-        );
+        )
+        .unwrap();
 
         assert_eq!(queries.len(), 8, "Expected 2×2×2=8 queries");
 
@@ -76,7 +79,8 @@ mod matrix_expansion_tests {
 
     #[test]
     fn test_matrix_query_id_generation() {
-        let queries = expand_matrix("alice|bob", "view|edit", "Photo", "photo1.jpg", vec![]);
+        let queries =
+            expand_matrix("alice|bob", "view|edit", "Photo", "photo1.jpg", vec![]).unwrap();
 
         // Query IDs should show only varying fields (principal and action vary, resource_id doesn't)
         // Expected format: "principal|action" (no #index suffix)
@@ -99,7 +103,7 @@ mod matrix_expansion_tests {
 
     #[test]
     fn test_matrix_expansion_single_values_no_expansion() {
-        let queries = expand_matrix("alice", "view", "Photo", "photo1.jpg", vec![]);
+        let queries = expand_matrix("alice", "view", "Photo", "photo1.jpg", vec![]).unwrap();
 
         assert_eq!(queries.len(), 1, "Single values should not expand");
         assert_eq!(queries[0].principal, "alice");
@@ -113,7 +117,7 @@ mod matrix_expansion_tests {
             ("level".to_string(), "senior|junior".to_string()),
         ];
 
-        let queries = expand_matrix("alice", "view", "Photo", "photo1.jpg", attrs);
+        let queries = expand_matrix("alice", "view", "Photo", "photo1.jpg", attrs).unwrap();
 
         // 1 principal × 1 action × 1 resource × (1 dept × 2 levels) = 2 queries
         assert_eq!(
