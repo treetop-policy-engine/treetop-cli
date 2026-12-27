@@ -19,7 +19,7 @@ use treetop_client::{
 use uuid::Uuid;
 
 use crate::cli_config::CliConfig;
-use crate::matrix::expand_matrix;
+use crate::matrix::prepare_matrix;
 use crate::models::{
     CliDisplay, InputAttrValue, LastUsedValues, TableStyle, display_authorization,
 };
@@ -403,23 +403,23 @@ struct CheckParams {
 }
 
 fn parse_principal_with_groups(value: &str) -> Result<(String, Vec<String>)> {
-    let Some(open) = value.find('[') else {
+    let Some((principal, suffix)) = value.split_once('[') else {
+        anyhow::ensure!(!value.contains(']'), "principal has an unmatched ']'");
         return Ok((value.to_string(), Vec::new()));
     };
-    let close = value
-        .rfind(']')
-        .filter(|close| *close > open)
-        .ok_or_else(|| anyhow::anyhow!("principal has an unmatched '['"))?;
-    if close + 1 != value.len() {
-        anyhow::bail!("principal contains characters after its group list");
+    let groups = suffix
+        .strip_suffix(']')
+        .context("principal requires a trailing group list")?;
+    anyhow::ensure!(
+        !principal.contains(']') && !groups.contains(['[', ']']),
+        "principal must have a single group list"
+    );
+    let mut names = Vec::new();
+    for name in groups.split(',').map(str::trim) {
+        anyhow::ensure!(!name.is_empty(), "principal contains an empty group");
+        names.push(name.to_owned());
     }
-    let groups = value[open + 1..close]
-        .split(',')
-        .map(str::trim)
-        .filter(|group| !group.is_empty())
-        .map(str::to_string)
-        .collect();
-    Ok((value[..open].to_string(), groups))
+    Ok((principal.to_owned(), names))
 }
 
 fn split_entity(value: &str, marker: &str) -> Result<(Vec<String>, String)> {
@@ -482,47 +482,38 @@ async fn handle_check(context: &mut ExecContext, params: CheckParams) -> Result<
         request_context.insert(key, value.to_client_value()?);
     }
 
-    context.last_used.principal = Some(principal.clone());
-    context.last_used.action = Some(action.clone());
-    context.last_used.resource_type = Some(resource_type.clone());
-    context.last_used.resource_id = Some(resource_id.clone());
-    context.last_used.attrs = resolved_attrs.clone();
-
     let attrs = resolved_attrs
         .iter()
         .map(|(key, value)| (key.clone(), value.to_string()))
         .collect::<Vec<_>>();
-    let attr_permutations_count = attrs
-        .iter()
-        .map(|(_, value)| value.split('|').count())
-        .product::<usize>();
-    let matrix_queries = expand_matrix(&principal, &action, &resource_type, &resource_id, attrs);
-    if matrix_queries.len() > 1 {
+    let matrix = prepare_matrix(&principal, &action, &resource_type, &resource_id, attrs)?;
+    let count = matrix.queries.len();
+    if count > 1 && !context.show_json {
+        let labels = [
+            "principals",
+            "actions",
+            "resource-types",
+            "resource-ids",
+            "attributes",
+        ];
         let mut dimensions = Vec::new();
-        for (count, label) in [
-            (principal.split('|').count(), "principals"),
-            (action.split('|').count(), "actions"),
-            (resource_type.split('|').count(), "resource-types"),
-            (resource_id.split('|').count(), "resource-ids"),
-            (attr_permutations_count, "attributes"),
-        ] {
-            if count > 1 {
-                dimensions.push(format!("{count} {label}"));
+        for (size, label) in matrix.dimensions.into_iter().zip(labels) {
+            if size > 1 {
+                dimensions.push(format!("{size} {label}"));
             }
         }
         println!(
-            "{} Generating {} permutations: {}",
+            "{} Generating {count} permutations: {}",
             title("Matrix:"),
-            matrix_queries.len(),
             dimensions.join(" × ")
         );
     }
 
-    let mut auth_requests = Vec::with_capacity(matrix_queries.len());
-    for query in &matrix_queries {
+    let mut auth_requests = Vec::with_capacity(count);
+    for query in matrix.queries {
         let mut resource = Resource::new(&query.resource_type, &query.resource_id)?;
-        for (key, value) in &query.attrs {
-            let value = InputAttrValue::from_str(value).map_err(anyhow::Error::msg)?;
+        for (key, value) in query.attrs {
+            let value = InputAttrValue::from_str(&value).map_err(anyhow::Error::msg)?;
             resource = resource.with_attr(key, value.to_client_value()?)?;
         }
         let request = Request::new(
@@ -530,16 +521,25 @@ async fn handle_check(context: &mut ExecContext, params: CheckParams) -> Result<
             parse_action(&query.action)?,
             resource,
         );
-        let mut auth_request = AuthRequest::new(request).with_id(&query.query_id)?;
+        let mut auth_request = AuthRequest::new(request).with_id(query.query_id)?;
         if !request_context.is_empty() {
             auth_request = auth_request.with_context(request_context.clone())?;
         }
         auth_requests.push(auth_request);
     }
     let request = AuthorizeRequest::from_auth_requests(auth_requests)?;
+
+    // A rejected input must not become the next REPL check's default.
+    context.last_used = LastUsedValues {
+        principal: Some(principal),
+        action: Some(action),
+        resource_type: Some(resource_type),
+        resource_id: Some(resource_id),
+        attrs: resolved_attrs,
+    };
     debug_typed(context, "request", &request);
 
-    let use_table = params.table || matrix_queries.len() > 1;
+    let use_table = params.table || count > 1;
     if params.detailed {
         let response = context.client.authorize_detailed(&request).await;
         let response = checked_result(context, response)?;
@@ -819,10 +819,12 @@ async fn execute_command(command: Commands, context: &mut ExecContext) -> Result
         }
     }
     if context.show_timing {
-        println!(
-            "Time: {} milliseconds",
-            started.elapsed().as_micros() as f64 / 1000.0
-        );
+        let elapsed = started.elapsed().as_micros() as f64 / 1000.0;
+        if context.show_json {
+            eprintln!("Time: {elapsed} milliseconds");
+        } else {
+            println!("Time: {elapsed} milliseconds");
+        }
     }
     Ok(())
 }

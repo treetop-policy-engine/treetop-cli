@@ -12,6 +12,18 @@ All notable changes to this project are documented in this file. The format foll
   and non-ASCII input. Use the server-issued token exactly. Remove surrounding
   whitespace when reading configuration so the transmitted value matches the
   value used for error redaction.
+- **Breaking change.** Bound matrix expansion before allocating the batch.
+  Split checks above 1,024 requests and remove duplicate attribute keys,
+  empty alternatives and malformed group lists. The Rust `expand_matrix`
+  helper now returns a `Result`. See [migration steps](MIGRATION.md).
+
+### Fixed
+
+- Compute matrix dimensions once and build each row directly. Preserve
+  escaped delimiters and qualified names in query IDs. Treat IDs as opaque.
+  Read `check --json` as JSON without stripping a preview. Rejected matrix
+  inputs no longer replace valid REPL defaults. With JSON output, timing
+  diagnostics now go to stderr.
 
 ## [0.3.2] - 2026-12-16
 

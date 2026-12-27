@@ -9,7 +9,8 @@ fn matrix_bracketed() {
         "Document|Photo",
         "doc[1|2|3]",
         vec![],
-    );
+    )
+    .unwrap();
 }
 
 library_benchmark_group!(name = cli_matrix_bracketed; benchmarks = matrix_bracketed);
